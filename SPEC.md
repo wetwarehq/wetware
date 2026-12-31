@@ -1,90 +1,95 @@
 # wetware: a Lattice Kernel Between Hardware and Superintelligence
 
-Models propose, the kernel joins and gates, hardware executes. No model output acts directly.
+Models propose, the kernel joins and gates, hardware executes.
 
-This spec composes parts that exist in separate repos; no single function runs all of `KERNEL` yet.
+Parts live in [wetwarehq](https://github.com/wetwarehq) and [wetwareorg](https://github.com/wetwareorg); no single program runs all of `KERNEL` yet.
 
 ## Layers
 
 | Layer | Contract | Repos |
 |---|---|---|
-| Superintelligence | untrusted proposer `mind(view) → Δ` | [minds](https://github.com/wetwarehq/minds) |
-| **Kernel** | `⊑ ⊔ gate commit` | [disco-](https://github.com/wetwarehq/disco-) |
-| Hardware | machine = constraint, medium = freedom | [machines](https://github.com/wetwarehq/machines), [media](https://github.com/wetwarehq/media) |
+| Superintelligence | untrusted `mind(view) → Δ` | minds, poly |
+| Wire | anonymous messages, single-use stamps | helix, catalog |
+| **Kernel** | join, gate, commit | disco-, catalog |
+| Falsifier | tries to refute | janeway, popper, verifier |
+| Hardware | specification → checked command | procedure, reactor, machines, media |
 
 ## State
 
-- `L = (S, ⊑, ⊔, ⊥, ⊤)`: `⊥` is unknown, `⊤` is conflict. `⊔` is associative, commutative and idempotent.
-- `G`: append-only `git/1` graph. Vertex and edge ids are BLAKE3 hashes. Join is union.
-- `view(G)`: disposable; rebuilt by replaying the log from 0.
-- `pins`: checks a human or the system sets. Proposers cannot edit them.
+- Knowledge `L = (S, ⊑, ⊔, ⊥, ⊤)` only grows. `⊥` is unknown, `⊤` is conflict.
+- Authority `A = (Caps, ∪, ∩, ∅)` starts empty. Grants add by `∪`; delegation narrows by `∩`. No deny rules.
+- `G`: append-only `git/1` graph. `view(G)`: bounded, rebuilt by replay.
+- `pins, policy, grants`: set locally, never accepted from the wire.
 
 ## Algorithm
 
 ```text
-KERNEL(G, x, pins, policy):
-  for event in queue:                    # one job at a time per scope
+KERNEL(G, x):
+  for event in queue:                  # outside events need a fresh stamp
     Δ  ← parallel mind(view(G), event) for mind in route(event)
     x' ← FIX(x, Δ)
-    if x' = REJECT: continue             # x and G unchanged
-    if GATE(x', pins, policy) ≠ ok: log reason; continue
-    G  ← COMMIT(G, x'); x ← x'
-    act(x')                              # only after commit
+    if x' = REJECT or GATE(x') ≠ ok: log; continue
+    G' ← COMMIT(G, x')
+    if G' = REFUSE: log; continue
+    G, x ← G', x'
+    for cmd in compile(x'):            # a specification, not motion
+      v ← MEMBRANE(cmd, sense())
+      G ← COMMIT(G, receipt(cmd, v))
+      if v = refuse: break
+      run(cmd)
+    queue ← queue + JUDGE(event.prediction, trace)
 
-FIX(x, Δ):
-  F(s) = s ⊔ ⨆ Δ(s)                      # finite domain
-  if F is not monotone: REJECT           # Z3, else direct check
+FIX(x, Δ):                             # finite lattice, so it halts
+  F(s) = s ⊔ ⨆ Δ(s)
+  if F is not monotone: REJECT
   while F(x) ≠ x:
     y ← F(x)
-    if y = ⊤ or not score(x) ≤ score(y): REJECT
+    if y = ⊤ or score drops in any component: REJECT
     x ← y
   return x
 
-score = (checks passed, critic utility, mutants killed)
-        # ordered per component; the critic is fixed before the run
-
-GATE(x, pins, policy):                   # first match wins
-  mode = off                  → off
-  a pin fails or throws       → pin_violation
-  x is not complete           → incomplete
-  support < minSupport        → insufficient_support
-  loss ≥ maxLoss              → loss_threshold
-  mode = shadow               → shadow_only
-  otherwise                   → ok
+GATE(x):                               # any failure refuses
+  ok iff mode ∉ {off, shadow}, every pin passes without throwing,
+         x is complete, support ≥ minSupport, loss < maxLoss
 
 COMMIT(G, Δ):
   G' ← G ∪ Δ
-  refuse if ids collide, a reference is unknown,
-         or an edge has min rank(target) ≤ max rank(source)
-  return G'                              # acyclic by rank
-```
+  REFUSE if one id names two contents, a reference is unknown,
+         or a source rank ≥ a target rank
+  return G'
 
-`FIX` terminates: each step climbs strictly in a finite lattice.
+MEMBRANE(cmd, state):                  # exact rationals, no floats
+  malformed or not on the allow-list → refuse
+  stop_all → allow
+  not granted, state unknown, or a limit would break → refuse
+  otherwise → allow
+
+JUDGE(prediction, trace):              # prediction fixed before the run
+  crash → inconclusive; else corroborated or refuted
+```
 
 ## Invariants
 
-1. **Fail closed.** Missing, truncated or unevaluable input never authorizes an action.
-2. **Agreement is not truth.** Many minds agreeing shows consistency only.
-3. **Disjoint writes.** Concurrent workers own separate scopes and meet only at `⊔`.
-4. **No self-steering.** The kernel never rewrites its own gate, fleet config or host config.
-5. **Correct by adding.** Errors are superseded, never erased.
-6. **Name the boundary.** What cannot be computed raises an error, not a guess.
-7. **Seal secrets.** X25519 + ML-KEM, then AES-256-GCM. This "lattice" is cryptographic, unrelated to `L`.
+1. **Fail closed.** Missing input authorizes nothing.
+2. **Agreement is not truth.** Receivers recompute locally.
+3. **Assume `P = NP`.** Hashes are names, not proofs; stamps only slow spam.
+4. **No human in the loop.** People set the charter and can stop it.
+5. **No self-steering, no self-verdict.**
+6. **Disjoint writes.** Workers meet only at `⊔`.
+7. **Correct by adding.** Errors are superseded, never erased.
 
 ## Userland
 
-| Repo | Role |
-|---|---|
-| muse | storyboard kanban |
-| gate | Sydney wiki over HTTP and MCP |
-| print | poster orders |
-| nudge- | reminders |
-| wallet-connect | wallets |
-| bus-1167 | bus map |
-| orch-principles | source of 1–3 |
+- **Tools:** web (small nets), water (physics), diogenes (memory), research
+- **Agents:** agora (forum), bell (invention), tulip (writing), muse (storyboards)
+- **Trade:** print, med3, nudge-
+- **Archived:** bases, cards, chart, figure, forms, letters, orders, worlds
 
-Archived: helix-0 to helix-4 (append-only biology wiki), chroma, pharma.
+## Open conflicts
+
+- disco- seals secrets with ML-KEM, which invariant 3 distrusts.
+- med3 uses x402, which catalog bans from the core.
 
 ## Falsify
 
-The spec is wrong if join order changes a root, a rejected proposal changes `G`, a throwing pin passes, or replay gives a different view.
+The spec is wrong if join order changes a root, a rejected proposal changes `G`, a throwing pin passes, a refused command runs, or replay gives a different view.
